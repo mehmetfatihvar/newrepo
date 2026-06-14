@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>İnteraktif Hikaye</title>
+  <style>
+    /* ── Reset & Base ── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #0d0d0d;
+      --surface:   #1a1a2e;
+      --accent:    #e94560;
+      --gold:      #f5a623;
+      --text:      #e8e8e8;
+      --muted:     #888;
+      --warn-bg:   #1c0a0a;
+      --warn-bdr:  #c0392b;
+      --font-ui:   'Segoe UI', system-ui, sans-serif;
+      --font-story: Georgia, 'Times New Roman', serif;
+      --radius:    12px;
+      --pad:       16px;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-ui);
+      overflow: hidden;
+      touch-action: manipulation;
+    }
+
+    /* ── Layout ── */
+    #app {
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;          /* dynamic viewport height (mobile fix) */
+      max-width: 480px;
+      margin: 0 auto;
+      position: relative;
+    }
+
+    /* ── Scene Canvas (SVG wrapper) ── */
+    #scene-area {
+      flex: 1 1 auto;
+      position: relative;
+      overflow: hidden;
+      background: #000;
+    }
+
+    #scene-svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* ── Speech Bubble ── */
+    #bubble {
+      position: absolute;
+      bottom: 80px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(10, 10, 30, 0.92);
+      border: 1px solid var(--accent);
+      border-radius: var(--radius);
+      padding: 10px 14px;
+      max-width: 88%;
+      font-size: 0.85rem;
+      line-height: 1.5;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+    #bubble.visible { opacity: 1; }
+    #bubble-speaker {
+      color: var(--gold);
+      font-weight: bold;
+      font-size: 0.75rem;
+      margin-bottom: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    /* ── Subtitle / Prose bar ── */
+    #subtitle-bar {
+      flex: 0 0 auto;
+      background: var(--surface);
+      padding: 12px var(--pad);
+      min-height: 72px;
+      display: flex;
+      align-items: center;
+      font-family: var(--font-story);
+      font-size: 0.95rem;
+      line-height: 1.6;
+      border-top: 1px solid #222;
+    }
+
+    /* ── Controls row ── */
+    #controls {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px var(--pad);
+      background: var(--bg);
+      border-top: 1px solid #1a1a1a;
+      gap: 8px;
+    }
+
+    /* D-pad (directional touch buttons) */
+    #dpad {
+      display: grid;
+      grid-template-areas:
+        ". up ."
+        "left . right"
+        ". down .";
+      grid-template-columns: repeat(3, 36px);
+      grid-template-rows: repeat(3, 36px);
+      gap: 3px;
+    }
+
+    .dpad-btn {
+      background: #222;
+      border: 1px solid #333;
+      border-radius: 6px;
+      color: var(--text);
+      font-size: 14px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .dpad-btn:active { background: var(--accent); }
+    #btn-up    { grid-area: up; }
+    #btn-left  { grid-area: left; }
+    #btn-right { grid-area: right; }
+    #btn-down  { grid-area: down; }
+
+    /* Next button */
+    #btn-next {
+      background: var(--accent);
+      border: none;
+      border-radius: var(--radius);
+      color: #fff;
+      font-size: 0.9rem;
+      font-weight: bold;
+      padding: 10px 22px;
+      cursor: pointer;
+      letter-spacing: 0.04em;
+      transition: opacity 0.2s, transform 0.1s;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #btn-next:active { transform: scale(0.96); opacity: 0.85; }
+    #btn-next:disabled { opacity: 0.3; cursor: default; }
+
+    /* Scene type indicator */
+    #scene-label {
+      font-size: 0.65rem;
+      color: var(--muted);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      writing-mode: vertical-lr;
+      opacity: 0.5;
+    }
+
+    /* ── WARNING overlay ── */
+    #overlay-warning {
+      position: absolute;
+      inset: 0;
+      background: var(--warn-bg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 32px var(--pad);
+      text-align: center;
+      z-index: 10;
+      gap: 20px;
+    }
+    #overlay-warning .warn-icon { font-size: 3rem; }
+    #overlay-warning h2 {
+      color: var(--warn-bdr);
+      font-size: 1.2rem;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+    #overlay-warning p { color: #ccc; font-size: 0.9rem; line-height: 1.7; }
+    #overlay-warning button {
+      background: var(--warn-bdr);
+      border: none;
+      border-radius: var(--radius);
+      color: #fff;
+      padding: 12px 32px;
+      font-size: 1rem;
+      cursor: pointer;
+      margin-top: 8px;
+    }
+
+    /* ── TITLE overlay ── */
+    #overlay-title {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 32px var(--pad);
+      text-align: center;
+      z-index: 10;
+      gap: 16px;
+      background: radial-gradient(ellipse at center, #16213e 0%, #0d0d0d 100%);
+    }
+    #overlay-title .title-eyebrow {
+      font-size: 0.7rem;
+      letter-spacing: 0.2em;
+      color: var(--gold);
+      text-transform: uppercase;
+    }
+    #overlay-title h1 {
+      font-family: var(--font-story);
+      font-size: 2.2rem;
+      line-height: 1.2;
+      color: #fff;
+    }
+    #overlay-title .title-sub {
+      font-size: 0.85rem;
+      color: var(--muted);
+      font-style: italic;
+    }
+    #overlay-title button {
+      background: transparent;
+      border: 1px solid var(--gold);
+      border-radius: var(--radius);
+      color: var(--gold);
+      padding: 10px 28px;
+      font-size: 0.9rem;
+      cursor: pointer;
+      margin-top: 12px;
+      letter-spacing: 0.1em;
+      transition: background 0.2s;
+    }
+    #overlay-title button:hover { background: rgba(245,166,35,0.15); }
+
+    /* ── EXPLORE choice buttons ── */
+    #explore-choices {
+      position: absolute;
+      bottom: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      width: 88%;
+      z-index: 5;
+    }
+    .choice-btn {
+      background: rgba(10,10,30,0.88);
+      border: 1px solid var(--accent);
+      border-radius: var(--radius);
+      color: var(--text);
+      padding: 10px 14px;
+      font-size: 0.85rem;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.2s;
+    }
+    .choice-btn:hover, .choice-btn:active { background: rgba(233,69,96,0.25); }
+
+    /* ── Transition animation ── */
+    .fade-out { animation: fadeOut 0.4s forwards; }
+    .fade-in  { animation: fadeIn  0.4s forwards; }
+
+    @keyframes fadeOut { to { opacity: 0; } }
+    @keyframes fadeIn  { from { opacity: 0; } to { opacity: 1; } }
+
+    /* ── Cinematic letterbox bars ── */
+    .letterbox-top, .letterbox-bottom {
+      position: absolute;
+      left: 0; right: 0;
+      height: 0;
+      background: #000;
+      z-index: 4;
+      transition: height 0.5s ease;
+    }
+    .letterbox-top    { top: 0; }
+    .letterbox-bottom { bottom: 0; }
+    .letterbox-active .letterbox-top,
+    .letterbox-active .letterbox-bottom { height: 14%; }
+  </style>
+</head>
+<body>
+<div id="app">
+
+  <!-- Scene canvas -->
+  <div id="scene-area">
+    <svg id="scene-svg" viewBox="0 0 360 480" preserveAspectRatio="xMidYMid slice">
+      <defs>
+        <radialGradient id="sky-grad" cx="50%" cy="30%">
+          <stop offset="0%"   stop-color="#1a1a4e"/>
+          <stop offset="100%" stop-color="#000010"/>
+        </radialGradient>
+        <filter id="glow">
+          <feGaussianBlur stdDeviation="3" result="blur"/>
+          <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+      </defs>
+      <!-- Background layer — scenes draw here -->
+      <g id="svg-bg"></g>
+      <!-- Characters / props layer -->
+      <g id="svg-chars"></g>
+      <!-- FX layer -->
+      <g id="svg-fx"></g>
+    </svg>
+
+    <!-- Letterbox bars (cinematic) -->
+    <div class="letterbox-top"></div>
+    <div class="letterbox-bottom"></div>
+
+    <!-- Speech bubble (cinematic / explore) -->
+    <div id="bubble">
+      <div id="bubble-speaker"></div>
+      <div id="bubble-text"></div>
+    </div>
+
+    <!-- Explore choices overlay -->
+    <div id="explore-choices" style="display:none;"></div>
+
+    <!-- Warning / Title full-screen overlays (injected dynamically) -->
+    <div id="scene-overlay"></div>
+  </div>
+
+  <!-- Subtitle text bar -->
+  <div id="subtitle-bar">
+    <span id="subtitle-text"></span>
+  </div>
+
+  <!-- Controls -->
+  <div id="controls">
+    <div id="scene-label">SCENE</div>
+
+    <div id="dpad">
+      <button class="dpad-btn" id="btn-up"    data-dir="up">▲</button>
+      <button class="dpad-btn" id="btn-left"  data-dir="left">◀</button>
+      <button class="dpad-btn" id="btn-right" data-dir="right">▶</button>
+      <button class="dpad-btn" id="btn-down"  data-dir="down">▼</button>
+    </div>
+
+    <button id="btn-next">İLERİ</button>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+/* ════════════════════════════════════════════════════
+   STORY DATA
+   Her sahne bir nesne:
+   {
+     id        : string  — benzersiz tanımlayıcı
+     type      : 'warning' | 'title' | 'prose' | 'cinematic' | 'explore'
+     next      : string | null  — sonraki sahne id'si (null = oyun sonu)
+     ... type'a özel alanlar
+   }
+   ════════════════════════════════════════════════════ */
+const STORY = [
+
+  /* ── 1. WARNING ─────────────────────────────────── */
+  {
+    id   : 'warning-01',
+    type : 'warning',
+    next : 'title-01',
+    icon : '⚠️',
+    heading: 'İÇERİK UYARISI',
+    body : 'Bu hikâye; şiddet, karanlık temalar ve psikolojik gerilim içermektedir.\n\nDevam ederek 18 yaşında veya üzerinde olduğunuzu onaylıyorsunuz.',
+    confirm: 'Anladım, Devam Et',
+  },
+
+  /* ── 2. TITLE ────────────────────────────────────── */
+  {
+    id   : 'title-01',
+    type : 'title',
+    next : 'prose-01',
+    eyebrow : 'Bölüm I',
+    title   : 'Karanlığın\nEşiğinde',
+    subtitle: 'Bir daha asla geri dönmeyeceksin.',
+    cta     : '▶  Başla',
+    /* SVG arka planı için renk teması */
+    bgGradient: ['#0a0010', '#1a0030'],
+  },
+
+  /* ── 3. PROSE ────────────────────────────────────── */
+  {
+    id   : 'prose-01',
+    type : 'prose',
+    next : 'cinematic-01',
+    /* Adım adım gösterilecek metin parçaları */
+    steps: [
+      'Şehrin en eski semtinde, yüz yıllık taş bir binanın bodrum katında...',
+      'Elif gözlerini açtığında etrafı simsiyah karanlıktı. Bileği sızlıyordu.',
+      'Belleği parçalanmış bir aynayı andırıyordu — tek tek kırık, anlamsız.',
+      'Tek bildiği şey: Buraya kendi isteğiyle gelmiş olduğuydu.',
+    ],
+    /* Bu sahnenin SVG sahne tasarımı */
+    scene: 'basement',
+  },
+
+  /* ── 4. CİNEMATİK ───────────────────────────────── */
+  {
+    id   : 'cinematic-01',
+    type : 'cinematic',
+    next : 'explore-01',
+    scene: 'street-night',
+    /* Her "kare" bir replika veya anlatı satırı */
+    frames: [
+      { speaker: null,    text: 'Bodrum kapısı gıcırdayarak aralandı.' },
+      { speaker: 'ELİF',  text: 'Kim var orada?' },
+      { speaker: null,    text: 'Yukarıdan uzun bir sessizlik indi.' },
+      { speaker: 'SES',   text: 'Gel yukarı. Seni bekliyorduk.' },
+    ],
+  },
+
+  /* ── 5. EXPLORE ─────────────────────────────────── */
+  {
+    id   : 'explore-01',
+    type : 'explore',
+    next : null,          /* Seçimlere göre yönlendirme choices içinde */
+    scene: 'hallway',
+    intro: 'Koridorda duruyorsun. Ne yapacaksın?',
+    /* Her seçenek bir sonraki sahneye yönlendirebilir.
+       Şimdilik hedef sahneler henüz eklenmediği için null bırakıldı. */
+    choices: [
+      { label: '🚪  Kapıyı açmayı dene',    next: null },
+      { label: '🔦  Etrafı aramaya devam et', next: null },
+      { label: '🏃  Geri dön',               next: null },
+    ],
+  },
+
+];
+
+/* ════════════════════════════════════════════════════
+   STATE MACHINE
+   ════════════════════════════════════════════════════ */
+const State = {
+  currentSceneId : STORY[0].id,
+  currentStep    : 0,         /* prose / cinematic adım sayacı */
+
+  /* Sahne nesnesini id'ye göre bul */
+  getScene(id) {
+    return STORY.find(s => s.id === id) || null;
+  },
+
+  get scene() { return this.getScene(this.currentSceneId); },
+
+  /* Sonraki adıma geç (prose / cinematic için) */
+  nextStep() {
+    const sc = this.scene;
+    const list = sc.frames || sc.steps || [];
+    if (this.currentStep < list.length - 1) {
+      this.currentStep++;
+      return true;   /* adım değişti, sahne aynı */
+    }
+    return false;    /* son adım, sahneyi değiştir */
+  },
+
+  /* Sonraki sahneye geç */
+  nextScene(overrideId = null) {
+    const targetId = overrideId || this.scene?.next;
+    if (!targetId) { Engine.showEnding(); return; }
+    this.currentSceneId = targetId;
+    this.currentStep    = 0;
+    Engine.renderScene();
+  },
+};
+
+/* ════════════════════════════════════════════════════
+   SVG SCENE PAINTERS
+   Her sahne tipi için hafif bir görsel arka plan çizer.
+   Gerçek bir projede burada sprite/spritesheet veya
+   canvas animasyonu kullanılabilir.
+   ════════════════════════════════════════════════════ */
+const ScenePainter = {
+
+  clear() {
+    ['svg-bg','svg-chars','svg-fx'].forEach(id => {
+      document.getElementById(id).innerHTML = '';
+    });
+  },
+
+  /* Koyu bodrum arka planı */
+  basement() {
+    const bg = document.getElementById('svg-bg');
+    bg.innerHTML = `
+      <rect width="360" height="480" fill="url(#sky-grad)"/>
+      <rect x="0" y="340" width="360" height="140" fill="#0a0808"/>
+      <!-- taş desen -->
+      ${Array.from({length:6}, (_,i) =>
+        `<rect x="${i*60}" y="340" width="58" height="28" fill="none"
+               stroke="#1a1010" stroke-width="1" rx="1"/>`
+      ).join('')}
+      <!-- zayıf ışık huzmesi -->
+      <ellipse cx="180" cy="200" rx="60" ry="140"
+               fill="rgba(255,220,100,0.04)" filter="url(#glow)"/>
+    `;
+  },
+
+  /* Gece sokağı */
+  'street-night'() {
+    const bg = document.getElementById('svg-bg');
+    bg.innerHTML = `
+      <rect width="360" height="480" fill="#050510"/>
+      <!-- zemin -->
+      <rect x="0" y="380" width="360" height="100" fill="#0e0e1a"/>
+      <!-- bina siluetleri -->
+      <rect x="0"   y="150" width="80"  height="230" fill="#0a0a14"/>
+      <rect x="90"  y="100" width="60"  height="280" fill="#090912"/>
+      <rect x="200" y="130" width="90"  height="250" fill="#0a0a14"/>
+      <rect x="300" y="80"  width="60"  height="300" fill="#080810"/>
+      <!-- pencere ışıkları -->
+      <rect x="20"  y="180" width="12" height="8" fill="rgba(255,220,120,0.4)" rx="1"/>
+      <rect x="50"  y="220" width="12" height="8" fill="rgba(255,220,120,0.25)" rx="1"/>
+      <rect x="210" y="160" width="12" height="8" fill="rgba(255,220,120,0.35)" rx="1"/>
+      <rect x="240" y="200" width="12" height="8" fill="rgba(100,200,255,0.3)"  rx="1"/>
+      <!-- sokak lambası -->
+      <line x1="180" y1="60" x2="180" y2="380" stroke="#222" stroke-width="3"/>
+      <ellipse cx="180" cy="70" rx="30" ry="20"
+               fill="rgba(255,240,150,0.15)" filter="url(#glow)"/>
+      <!-- yıldızlar -->
+      ${Array.from({length:30}, () => {
+        const x = Math.random()*360|0, y = Math.random()*120|0;
+        return `<circle cx="${x}" cy="${y}" r="0.8" fill="white" opacity="${(Math.random()*0.6+0.2).toFixed(2)}"/>`;
+      }).join('')}
+    `;
+  },
+
+  /* Koridor */
+  hallway() {
+    const bg = document.getElementById('svg-bg');
+    bg.innerHTML = `
+      <rect width="360" height="480" fill="#080810"/>
+      <!-- perspektif koridor -->
+      <polygon points="0,0 360,0 290,480 70,480"  fill="#0e0e1e"/>
+      <polygon points="0,0 60,0 100,480 0,480"    fill="#080814"/>
+      <polygon points="300,0 360,0 360,480 260,480" fill="#080814"/>
+      <!-- tavan -->
+      <polygon points="60,0 300,0 260,60 100,60"  fill="#12122a"/>
+      <!-- zemin çizgileri (perspektif) -->
+      <line x1="180" y1="30" x2="70"  y2="480" stroke="#111128" stroke-width="1"/>
+      <line x1="180" y1="30" x2="290" y2="480" stroke="#111128" stroke-width="1"/>
+      <!-- uzaktaki kapı -->
+      <rect x="155" y="40" width="50" height="80" rx="3"
+            fill="#0a0318" stroke="#2a1a4a" stroke-width="1"/>
+      <rect x="173" y="70" width="4"  height="4"  fill="#4a3a6a" rx="1"/>
+      <!-- kırık ampul -->
+      <circle cx="180" cy="15" r="4" fill="rgba(255,220,100,0.1)" filter="url(#glow)"/>
+    `;
+  },
+
+  /* Sadece gradient */
+  default(colors = ['#0d0d0d','#1a1a2e']) {
+    document.getElementById('svg-bg').innerHTML =
+      `<defs>
+         <linearGradient id="def-grad" x1="0" y1="0" x2="0" y2="1">
+           <stop offset="0%" stop-color="${colors[0]}"/>
+           <stop offset="100%" stop-color="${colors[1]}"/>
+         </linearGradient>
+       </defs>
+       <rect width="360" height="480" fill="url(#def-grad)"/>`;
+  },
+
+  paint(scene) {
+    this.clear();
+    const fn = this[scene.scene] || this[scene.id] || null;
+    if (fn) fn.call(this);
+    else if (scene.bgGradient) this.default(scene.bgGradient);
+    else this.default();
+  },
+};
+
+/* ════════════════════════════════════════════════════
+   RENDER ENGINE
+   ════════════════════════════════════════════════════ */
+const Engine = {
+
+  /* DOM refs */
+  el: {
+    sceneArea    : document.getElementById('scene-area'),
+    overlay      : document.getElementById('scene-overlay'),
+    subtitleText : document.getElementById('subtitle-text'),
+    subtitleBar  : document.getElementById('subtitle-bar'),
+    bubble       : document.getElementById('bubble'),
+    bubbleSpeaker: document.getElementById('bubble-speaker'),
+    bubbleText   : document.getElementById('bubble-text'),
+    choices      : document.getElementById('explore-choices'),
+    btnNext      : document.getElementById('btn-next'),
+    sceneLabel   : document.getElementById('scene-label'),
+  },
+
+  init() {
+    this.renderScene();
+    this.bindInput();
+  },
+
+  /* Ana render yönlendirici */
+  renderScene() {
+    const sc = State.scene;
+    if (!sc) { this.showEnding(); return; }
+
+    this.el.sceneLabel.textContent = sc.type.toUpperCase();
+    this.el.choices.style.display  = 'none';
+    this.el.choices.innerHTML      = '';
+    this.setLetterbox(false);
+    this.hideBubble();
+    this.el.overlay.innerHTML = '';
+    this.el.subtitleText.textContent = '';
+    this.el.btnNext.disabled = false;
+
+    switch (sc.type) {
+      case 'warning'   : this.renderWarning(sc);   break;
+      case 'title'     : this.renderTitle(sc);     break;
+      case 'prose'     : this.renderProse(sc);     break;
+      case 'cinematic' : this.renderCinematic(sc); break;
+      case 'explore'   : this.renderExplore(sc);   break;
+    }
+  },
+
+  /* ── WARNING ──────────────────────────────────── */
+  renderWarning(sc) {
+    ScenePainter.default(['#1c0a0a','#0d0505']);
+
+    this.el.overlay.innerHTML = `
+      <div id="overlay-warning">
+        <div class="warn-icon">${sc.icon}</div>
+        <h2>${sc.heading}</h2>
+        <p>${sc.body.replace(/\n/g,'<br/>')}</p>
+        <button id="warn-confirm">${sc.confirm}</button>
+      </div>
+    `;
+    this.el.btnNext.disabled = true;
+
+    document.getElementById('warn-confirm').addEventListener('click', () => {
+      State.nextScene();
+    });
+  },
+
+  /* ── TITLE ────────────────────────────────────── */
+  renderTitle(sc) {
+    ScenePainter.paint(sc);
+
+    this.el.overlay.innerHTML = `
+      <div id="overlay-title">
+        <div class="title-eyebrow">${sc.eyebrow}</div>
+        <h1>${sc.title.replace(/\n/g,'<br/>')}</h1>
+        <div class="title-sub">${sc.subtitle}</div>
+        <button id="title-cta">${sc.cta}</button>
+      </div>
+    `;
+    this.el.btnNext.disabled = true;
+
+    document.getElementById('title-cta').addEventListener('click', () => {
+      State.nextScene();
+    });
+  },
+
+  /* ── PROSE ────────────────────────────────────── */
+  renderProse(sc) {
+    ScenePainter.paint(sc);
+    this.el.subtitleText.textContent = sc.steps[State.currentStep];
+  },
+
+  /* ── CİNEMATİK ───────────────────────────────── */
+  renderCinematic(sc) {
+    ScenePainter.paint(sc);
+    this.setLetterbox(true);
+
+    const frame = sc.frames[State.currentStep];
+    if (frame.speaker) {
+      this.showBubble(frame.speaker, frame.text);
+      this.el.subtitleText.textContent = '';
+    } else {
+      this.hideBubble();
+      this.el.subtitleText.textContent = frame.text;
+    }
+  },
+
+  /* ── EXPLORE ─────────────────────────────────── */
+  renderExplore(sc) {
+    ScenePainter.paint(sc);
+    this.el.subtitleText.textContent = sc.intro;
+    this.el.btnNext.disabled = true;
+
+    /* Seçenekleri oluştur */
+    this.el.choices.style.display = 'flex';
+    sc.choices.forEach(ch => {
+      const btn = document.createElement('button');
+      btn.className = 'choice-btn';
+      btn.textContent = ch.label;
+      btn.addEventListener('click', () => {
+        if (ch.next) State.nextScene(ch.next);
+        else this.showEnding(`"${ch.label}" seçildi.\n\n(Bu dal henüz yazılmadı.)`);
+      });
+      this.el.choices.appendChild(btn);
+    });
+  },
+
+  /* ── HELPERS ─────────────────────────────────── */
+  showBubble(speaker, text) {
+    this.el.bubbleSpeaker.textContent = speaker || '';
+    this.el.bubbleText.textContent    = text;
+    this.el.bubble.classList.add('visible');
+  },
+
+  hideBubble() {
+    this.el.bubble.classList.remove('visible');
+  },
+
+  setLetterbox(on) {
+    this.el.sceneArea.classList.toggle('letterbox-active', on);
+  },
+
+  showEnding(msg = 'Hikâye burada bitiyor.\n\nYakında devam edecek...') {
+    this.el.overlay.innerHTML = `
+      <div id="overlay-title">
+        <div class="title-eyebrow">SON</div>
+        <h1 style="font-size:1.4rem">Devam\nYakında</h1>
+        <div class="title-sub" style="white-space:pre-line">${msg}</div>
+      </div>
+    `;
+    this.el.btnNext.disabled = true;
+  },
+
+  /* ── INPUT BINDING ───────────────────────────── */
+  bindInput() {
+    /* İleri butonu */
+    this.el.btnNext.addEventListener('click', () => this.handleNext());
+
+    /* D-pad */
+    document.querySelectorAll('.dpad-btn').forEach(btn => {
+      btn.addEventListener('click', () => this.handleDir(btn.dataset.dir));
+    });
+
+    /* Klavye */
+    document.addEventListener('keydown', e => {
+      switch (e.key) {
+        case 'ArrowRight': case 'ArrowDown': case ' ': case 'Enter':
+          e.preventDefault(); this.handleNext(); break;
+        case 'ArrowLeft':  case 'ArrowUp':
+          e.preventDefault(); this.handleDir(e.key === 'ArrowLeft' ? 'left' : 'up'); break;
+      }
+    });
+  },
+
+  /* İleri butonu / sağ ok / enter */
+  handleNext() {
+    const sc = State.scene;
+    if (!sc) return;
+
+    /* Adımlı sahnelerde önce adımla, sonra geç */
+    if (sc.type === 'prose' || sc.type === 'cinematic') {
+      const stepped = State.nextStep();
+      if (stepped) {
+        this.renderScene();   /* aynı sahne, yeni adım */
+      } else {
+        State.nextScene();
+      }
+      return;
+    }
+
+    /* Diğer tipler (warning, title, explore) kendi butonlarını kullanır */
+  },
+
+  /* Yön tuşları — ileride keşif/harita mekaniğinde kullanılacak */
+  handleDir(dir) {
+    /* Şimdilik sadece sağ/aşağı "ileri" gibi davranıyor */
+    if (dir === 'right' || dir === 'down') this.handleNext();
+  },
+};
+
+/* ════════════════════════════════════════════════════
+   BOOT
+   ════════════════════════════════════════════════════ */
+Engine.init();
+</script>
+</body>
+</html>
